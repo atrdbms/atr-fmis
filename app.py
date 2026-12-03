@@ -350,9 +350,14 @@ def login_required(admin=False):
 
 def check_csrf():
     # Same-origin check for state-changing requests.
+    # Compare host names only: behind the Caddy HTTPS proxy the browser says
+    # "https://name" while the app itself is reached over plain http.
+    from urllib.parse import urlparse
     origin = request.headers.get("Origin") or request.headers.get("Referer") or ""
-    if origin and not origin.startswith(request.host_url.rstrip("/")):
-        abort(403)
+    if origin and origin != "null":
+        allowed = {request.host.lower(), (request.headers.get("X-Forwarded-Host") or "").lower()}
+        if urlparse(origin).netloc.lower() not in allowed:
+            abort(403)
     if request.headers.get("X-Requested-With") != "fetch":
         abort(403)
 
