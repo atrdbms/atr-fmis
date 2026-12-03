@@ -87,7 +87,7 @@
     const { parts, qs } = parseHash();
     $("#q").value = parts[0] === "search" ? qs.get("q") || "" : "";
     if (parts[0] === "cat") return renderList({ category: parts[1], qs });
-    if (parts[0] === "search") return renderList({ q: qs.get("q") || "", category: qs.get("category") || "", qs });
+    if (parts[0] === "search") return renderList({ q: qs.get("q") || "", category: qs.get("category") || "", qs, search: true });
     if (parts[0] === "browse") return renderBrowse(+parts[1] || 0, parts.slice(2).join("/"));
     if (parts[0] === "admin") return renderAdmin();
     renderHome();
@@ -98,6 +98,42 @@
     const { parts } = parseHash();
     const cat = parts[0] === "cat" ? parts[1] : "";
     location.hash = q ? `#/search?q=${encodeURIComponent(q)}${cat ? "&category=" + cat : ""}` : "#/";
+  });
+  // ---------- advanced search ----------
+  const adv = $("#advPanel");
+  function fillAdv() {
+    const { parts, qs } = parseHash();
+    const sec = state.summary.categories.map(c => `<option value="${c.key}">${esc(c.label)}</option>`).join("");
+    $("#advCat").innerHTML = `<option value="">All sections</option>${sec}`;
+    $("#advYear").innerHTML = `<option value="">All years</option>` + state.summary.years.map(y => `<option>${y}</option>`).join("");
+    const cur = parts[0] === "search" ? qs : new URLSearchParams();
+    adv.q.value = parts[0] === "search" ? (qs.get("q") || "") : $("#q").value;
+    for (const k of ["mode", "in", "type", "category", "year", "folder"]) adv[k].value = cur.get(k) || "";
+    if (!adv.mode.value) adv.mode.value = "all";
+    if (!adv.in.value) adv.in.value = "all";
+    if (parts[0] === "cat" && !cur.get("category")) adv.category.value = parts[1];
+  }
+  const toggleAdv = open => {
+    open = open ?? adv.classList.contains("hidden");
+    if (open) fillAdv();
+    adv.classList.toggle("hidden", !open);
+    $("#advBtn").setAttribute("aria-expanded", open);
+    if (open) adv.q.focus();
+  };
+  $("#advBtn").onclick = () => toggleAdv();
+  $("#advClear").onclick = () => { adv.reset(); adv.mode.value = "all"; adv.in.value = "all"; };
+  adv.addEventListener("submit", e => {
+    e.preventDefault();
+    const p = new URLSearchParams();
+    for (const k of ["q", "mode", "in", "type", "category", "year", "folder"]) {
+      const v = (adv[k].value || "").trim();
+      if (v && !(k === "mode" && v === "all") && !(k === "in" && v === "all")) p.set(k, v);
+    }
+    toggleAdv(false);
+    location.hash = "#/search?" + p;
+  });
+  document.addEventListener("click", e => {
+    if (!adv.classList.contains("hidden") && !adv.contains(e.target) && e.target.id !== "advBtn") toggleAdv(false);
   });
   $("#menuBtn").onclick = () => $("#sidebar").classList.toggle("open");
 
@@ -120,28 +156,37 @@
     bindRows();
   }
 
-  async function renderList({ category = "", q = "", qs }) {
+  async function renderList({ category = "", q = "", qs, search = false }) {
     const year = qs.get("year") || "", sort = qs.get("sort") || "", page = +qs.get("page") || 1, ext = qs.get("ext") || "";
     const isPhotos = category === "photos";
     const view = isPhotos ? (qs.get("view") || "grid") : "list";
     const p = new URLSearchParams({ page, per: isPhotos ? 48 : 50 });
     if (q) p.set("q", q); if (category) p.set("category", category); if (year) p.set("year", year);
     if (sort) p.set("sort", sort); if (ext) p.set("ext", ext);
+    for (const k of ["mode", "in", "type", "folder"]) if (qs.get(k)) p.set(k, qs.get(k));
     $("#content").innerHTML = `<p class="cell">Loading…</p>`;
     const data = await api("/api/files?" + p);
-    const title = q ? `Results for “${esc(q)}”` : esc(catLabel(category));
+    const title = q ? `Results for “${esc(q)}”` : search ? "Search results" : esc(catLabel(category));
+    const LBL = { mode: { phrase: "Exact phrase", any: "Any word" }, in: { content: "Inside documents", name: "Names only" },
+      type: { word: "Word", excel: "Excel", ppt: "PowerPoint", pdf: "PDF", image: "Photos", text: "Text", other: "Other types" } };
+    const chips = ["mode", "in", "type"].filter(k => qs.get(k)).map(k => LBL[k][qs.get(k)] || qs.get(k))
+      .concat(qs.get("folder") ? [`Folder: ${qs.get("folder")}`] : []);
     const sub = `${data.total.toLocaleString("en-IN")} file${data.total === 1 ? "" : "s"}${q && category ? " in " + esc(catLabel(category)) : ""}`;
     const years = state.summary.years.map(y => `<option ${String(y) === year ? "selected" : ""}>${y}</option>`).join("");
     const sorts = [["", q ? "Best match" : "Newest first"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["name", "Name A–Z"], ["size", "Largest"]]
       .filter((s, i, a) => i === 0 || s[1] !== a[0][1]).map(([v, l]) => `<option value="${v}" ${v === sort ? "selected" : ""}>${l}</option>`).join("");
-    const cats = q ? `<select data-k="category"><option value="">All sections</option>${state.summary.categories.map(c => `<option value="${c.key}" ${c.key === category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>` : "";
+    const cats = search ? `<select data-k="category"><option value="">All sections</option>${state.summary.categories.map(c => `<option value="${c.key}" ${c.key === category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>` : "";
     let h = `<div class="page-h"><div><h2>${title}</h2><p>${sub}</p></div>
       <div class="filters">${cats}
         <select data-k="year"><option value="">All years</option>${years}</select>
         <select data-k="sort">${sorts}</select>
         ${isPhotos ? `<div class="seg"><button data-view="grid" class="${view === "grid" ? "on" : ""}">▦ Grid</button><button data-view="list" class="${view === "list" ? "on" : ""}">☰ List</button></div>` : ""}
       </div></div>`;
-    if (!data.items.length) h += `<div class="empty"><b>No files found</b>Try a different word, year or section.</div>`;
+    if (chips.length) h += `<div class="chips">${chips.map(c => `<span class="chip">${esc(c)}</span>`).join("")}
+      <a class="chip" href="javascript:void 0" id="editAdv">Edit search</a></div>`;
+    if (data.error) h += `<div class="warnbox">${esc(data.error)}</div>`;
+    else if (!data.items.length) h += `<div class="empty"><b>No files found</b>Try fewer words, “Any of these words”, or a different section or year.
+      <br><small>Scanned PDFs have no text inside, so only their file names can be searched.</small></div>`;
     else h += view === "grid" ? gridHTML(data.items) : listHTML(data.items, !!q);
     const pages = Math.ceil(data.total / data.per);
     if (pages > 1) h += `<div class="pager"><button class="btn" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>← Previous</button>
@@ -149,6 +194,7 @@
     $("#content").innerHTML = h;
     const setQ = (k, v) => { const { parts, qs } = parseHash(); v ? qs.set(k, v) : qs.delete(k); if (k !== "page") qs.delete("page");
       location.hash = "#/" + parts.map(encodeURIComponent).join("/") + "?" + qs; };
+    $("#editAdv") && ($("#editAdv").onclick = e => { e.stopPropagation(); toggleAdv(true); });
     $("#content").querySelectorAll("select[data-k]").forEach(s => s.onchange = () => setQ(s.dataset.k, s.value));
     $("#content").querySelectorAll("[data-view]").forEach(b => b.onclick = () => setQ("view", b.dataset.view));
     $("#content").querySelectorAll("[data-page]").forEach(b => b.onclick = () => { setQ("page", b.dataset.page); scrollTo(0, 0); });
@@ -184,11 +230,17 @@
         <p class="cell">${sc.running ? "Indexing in progress…" : `Last updated: ${sc.last ? new Date(sc.last * 1000).toLocaleString("en-IN") : "never"} · ${sc.files} files`}
         ${sc.error ? `<br><b style="color:#b42318">${esc(sc.error)}</b>` : ""}</p>
         <button class="btn primary" id="rescanBtn">Re-scan folders now</button></div>
+      <div class="card"><h3 class="section">PDFs without text (probably scanned)</h3>
+        ${a.scanned_total ? `<p class="cell">${a.scanned_total} PDF${a.scanned_total === 1 ? "" : "s"} have no readable text, so words inside them can't be searched
+          (only their names). To make them searchable, run them through OCR (e.g. "Make searchable / Recognize text" in Adobe Acrobat or a scanner's OCR option) and save over the original.</p>
+          <table class="audit"><tr><th>File</th><th>Folder</th></tr>${a.scanned_pdfs.map(f => `<tr><td><a href="javascript:void 0" data-id="${f.id}">${esc(f.name)}</a></td><td>${esc(f.folder)}</td></tr>`).join("")}</table>`
+          : `<p class="cell">All PDFs have searchable text.</p>`}</div>
       <div class="card"><h3 class="section">Recent activity (last 300)</h3>
       <table class="audit"><tr><th>When</th><th>User</th><th>IP</th><th>Action</th><th>File / detail</th></tr>
       ${a.items.map(r => `<tr><td>${new Date(r.ts * 1000).toLocaleString("en-IN")}</td><td>${esc(r.user)}</td><td>${esc(r.ip)}</td><td>${esc(r.action)}</td><td>${esc(r.detail)}</td></tr>`).join("")}
       </table></div>`;
     $("#content").innerHTML = h;
+    bindRows();
     $("#rescanBtn").onclick = async () => {
       await api("/api/rescan", { method: "POST" });
       $("#rescanBtn").textContent = "Indexing…"; $("#rescanBtn").disabled = true;

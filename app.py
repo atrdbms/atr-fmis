@@ -86,7 +86,9 @@ DATA = Path(CFG["data_dir"])
 (DATA / "thumbs").mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA / "index.db"
 SOURCES = [make_source(r, str(DATA)) for r in CFG["roots"]]
-TEXT_EXTS = {"txt", "md", "csv", "docx", "pptx", "odt", "odp", "pdf", "xlsx", "xlsm", "xls", "doc"}
+TEXT_EXTS = {"txt", "md", "csv", "docx", "docm", "pptx", "ppsx", "ppt", "pps", "odt", "odp", "ods",
+             "pdf", "xlsx", "xlsm", "xls", "doc", "rtf"}
+INDEX_VERSION = "3"  # bump when text extraction improves: everything is re-read once
 SOFFICE = previews.find_soffice(CFG["libreoffice"])
 (DATA / "previews").mkdir(exist_ok=True)
 
@@ -186,15 +188,19 @@ def extract_text(path, ext):
             return _zip_xml_text(path, "ppt/slides/slide")
         if ext in ("odt", "odp"):
             return _zip_xml_text(path, "content")
-        if ext in ("xlsx", "xlsm", "xls", "doc"):
+        if ext in ("xlsx", "xlsm", "xls", "doc", "ppt", "pps", "rtf", "ods"):
             return previews.index_text(path, ext)
+        if ext in ("docm",):
+            return _zip_xml_text(path, "word/document")
+        if ext in ("ppsx",):
+            return _zip_xml_text(path, "ppt/slides/slide")
         if ext == "pdf":
             try:
                 from pypdf import PdfReader
             except ImportError:
                 return ""
             r = PdfReader(path)
-            return "\n".join((p.extract_text() or "") for p in r.pages[:200])
+            return "\n".join((p.extract_text() or "") for p in r.pages[:500])
     except Exception:
         return ""
     return ""
@@ -211,6 +217,11 @@ def scan():
     stamp = int(time.time())
     con = db_connect()
     try:
+        ver = con.execute("SELECT v FROM meta WHERE k='index_version'").fetchone()
+        full = not ver or ver[0] != INDEX_VERSION
+        if full:
+            con.execute("UPDATE files SET mtime = -1")  # forces every file to be read again
+        SCAN_STATE["full"] = full
         count = 0
         reachable = []
         for ri, src in enumerate(SOURCES):
@@ -268,6 +279,8 @@ def scan():
                 con.execute("DELETE FROM fts WHERE rowid=?", (fid,))
                 con.execute("DELETE FROM files WHERE id=?", (fid,))
         con.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('last_scan', ?)", (str(stamp),))
+        if not SCAN_STATE["error"]:
+            con.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('index_version', ?)", (INDEX_VERSION,))
         con.commit()
         SCAN_STATE.update(files=count, last=stamp)
     except Exception as e:  # keep the server alive
@@ -432,9 +445,46 @@ def summary():
     )
 
 
-def fts_query(q):
-    words = re.findall(r"\w+", q, flags=re.UNICODE)
-    return " ".join(f'"{w}"*' for w in words[:12])
+FILE_TYPES = {
+    "word": ["doc", "docx", "docm", "dot", "dotx", "rtf", "odt"],
+    "excel": ["xls", "xlsx", "xlsm", "csv", "ods"],
+    "ppt": ["ppt", "pptx", "pps", "ppsx", "odp"],
+    "pdf": ["pdf"],
+    "image": ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic"],
+    "text": ["txt", "md"],
+}
+
+
+def _words(s):
+    return [w.lower() for w in re.findall(r"\w+", s, flags=re.UNICODE)]
+
+
+def fts_query(q, mode="all", where="all"):
+    """Build an FTS5 query.
+    - "quoted text" and codes like 25445/2026/PT2 or F.No-12/A match as an exact sequence
+    - mode: all (every word), any (at least one word), phrase (whole text as one exact phrase)
+    - where: all (name, folder and contents), content (inside documents), name (file/folder names)
+    """
+    terms = []
+    if mode == "phrase":
+        w = _words(q)
+        if w:
+            terms.append('"' + " ".join(w) + '"')
+    else:
+        for quoted, token in re.findall(r'"([^"]*)"|(\S+)', q):
+            w = _words(quoted or token)
+            if not w:
+                continue
+            if quoted or len(w) > 1:          # exact sequence, e.g. 25445/2026/PT2
+                terms.append('"' + " ".join(w) + '"')
+            else:
+                terms.append(f'"{w[0]}"*')     # word start, e.g. water -> waterhole
+    terms = terms[:16]
+    if not terms:
+        return ""
+    expr = (" OR " if mode == "any" else " AND ").join(terms)
+    col = {"content": "content", "name": "{name folder}"}.get(where)
+    return f"{col} : ({expr})" if col else expr
 
 
 @app.get("/api/files")
@@ -445,30 +495,47 @@ def files():
     cat = request.args.get("category") or ""
     year = request.args.get("year") or ""
     ext = request.args.get("ext") or ""
+    ftype = request.args.get("type") or ""
+    folder = (request.args.get("folder") or "").strip()
+    mode = request.args.get("mode") or "all"
+    look = request.args.get("in") or "all"
     sort = request.args.get("sort") or ("relevance" if q else "newest")
     page = max(1, int(request.args.get("page", 1)))
     per = min(200, max(1, int(request.args.get("per", 60))))
 
     where, params, join = [], [], ""
     if q:
-        fq = fts_query(q)
+        fq = fts_query(q, mode, look)
         if not fq:
             return jsonify(items=[], total=0, page=page, per=per)
         join = "JOIN fts ON fts.rowid = files.id"
         where.append("fts MATCH ?")
         params.append(fq)
     if cat:
-        where.append("category = ?"); params.append(cat)
+        where.append("files.category = ?"); params.append(cat)
     if year:
-        where.append("year = ?"); params.append(int(year))
+        where.append("files.year = ?"); params.append(int(year))
     if ext:
-        where.append("ext = ?"); params.append(ext.lower())
+        where.append("files.ext = ?"); params.append(ext.lower())
+    if ftype in FILE_TYPES:
+        exts = FILE_TYPES[ftype]
+        where.append(f"files.ext IN ({','.join('?' * len(exts))})"); params.extend(exts)
+    elif ftype == "other":
+        exts = [e for v in FILE_TYPES.values() for e in v]
+        where.append(f"files.ext NOT IN ({','.join('?' * len(exts))})"); params.extend(exts)
+    if folder:
+        where.append("(files.folder LIKE ? ESCAPE '\\' OR files.name LIKE ? ESCAPE '\\')")
+        like = "%" + folder.replace("\\", "/").replace("%", "\\%").replace("_", "\\_") + "%"
+        params.extend([like, like])
     wsql = ("WHERE " + " AND ".join(where)) if where else ""
     order = {
         "newest": "mtime DESC", "oldest": "mtime ASC", "name": "name COLLATE NOCASE ASC",
         "size": "size DESC", "relevance": "bm25(fts, 10.0, 3.0, 1.0)" if q else "mtime DESC",
     }.get(sort, "mtime DESC")
-    total = db.execute(f"SELECT COUNT(*) FROM files {join} {wsql}", params).fetchone()[0]
+    try:
+        total = db.execute(f"SELECT COUNT(*) FROM files {join} {wsql}", params).fetchone()[0]
+    except sqlite3.OperationalError:
+        return jsonify(items=[], total=0, page=page, per=per, error="Could not understand that search.")
     rows = db.execute(f"SELECT files.* {', snippet(fts, 2, \"[[\", \"]]\", \"…\", 12) AS snip' if q else ''} "
                       f"FROM files {join} {wsql} ORDER BY {order} LIMIT ? OFFSET ?",
                       (*params, per, (page - 1) * per)).fetchall()
@@ -650,8 +717,15 @@ def rescan():
 @app.get("/api/audit")
 @login_required(admin=True)
 def audit_log():
-    rows = get_db().execute("SELECT * FROM audit ORDER BY ts DESC LIMIT 300").fetchall()
-    return jsonify(items=[dict(r) for r in rows])
+    db = get_db()
+    rows = db.execute("SELECT * FROM audit ORDER BY ts DESC LIMIT 300").fetchall()
+    no_text = db.execute("""SELECT files.id, files.name, files.folder FROM files JOIN fts ON fts.rowid = files.id
+                            WHERE files.ext = 'pdf' AND length(trim(fts.content)) < 20
+                            ORDER BY files.name LIMIT 500""").fetchall()
+    no_text_total = db.execute("""SELECT COUNT(*) FROM files JOIN fts ON fts.rowid = files.id
+                                  WHERE files.ext = 'pdf' AND length(trim(fts.content)) < 20""").fetchone()[0]
+    return jsonify(items=[dict(r) for r in rows], scanned_pdfs=[dict(r) for r in no_text],
+                   scanned_total=no_text_total)
 
 
 @app.get("/api/scan-status")

@@ -229,6 +229,16 @@ def index_text(path, ext):
         return sheets_text(read_xlsx(path))
     if ext == "xls":
         return sheets_text(read_xls(path))
-    if ext == "doc":
-        return doc_text(path)
+    if ext in ("doc", "ppt", "pps"):
+        return doc_text(path)   # same text-run reader works for old PowerPoint
+    if ext == "rtf":
+        with open(path, "rb") as f:
+            raw = f.read(20_000_000).decode("latin-1", "ignore")
+        raw = re.sub(r"\\'([0-9a-f]{2})", lambda m: bytes.fromhex(m.group(1)).decode("cp1252", "ignore"), raw)
+        raw = re.sub(r"\\[a-z]+-?\d* ?|[{}]", " ", raw)
+        return re.sub(r"[ \t]+", " ", raw)
+    if ext == "ods":
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            return re.sub(r"<[^>]+>", " ", z.read("content.xml").decode("utf-8", "ignore"))
     return ""

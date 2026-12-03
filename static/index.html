@@ -43,7 +43,45 @@
       <button class="icon-btn menu" id="menuBtn" aria-label="Menu">☰</button>
       <form id="searchForm" class="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/></svg>
-        <input id="q" type="search" placeholder="Search files, folders and text inside documents…" autocomplete="off">
+        <input id="q" type="search" placeholder="Search names and text inside documents, e.g. 25445/2026/PT2" autocomplete="off">
+        <button type="button" class="adv-btn" id="advBtn" aria-expanded="false">Advanced ▾</button>
+      </form>
+      <form id="advPanel" class="adv hidden">
+        <h3>Advanced search</h3>
+        <label class="full">Words, file number or phrase
+          <input name="q" placeholder='e.g. 25445/2026/PT2  or  "tiger census"'></label>
+        <label>Match
+          <select name="mode">
+            <option value="all">All these words</option>
+            <option value="phrase">Exact phrase / file number</option>
+            <option value="any">Any of these words</option>
+          </select></label>
+        <label>Look in
+          <select name="in">
+            <option value="all">File names and contents</option>
+            <option value="content">Inside documents only</option>
+            <option value="name">File and folder names only</option>
+          </select></label>
+        <label>File type
+          <select name="type">
+            <option value="">All types</option>
+            <option value="word">Word</option>
+            <option value="excel">Excel</option>
+            <option value="ppt">PowerPoint</option>
+            <option value="pdf">PDF</option>
+            <option value="image">Photos / images</option>
+            <option value="text">Text files</option>
+            <option value="other">Other</option>
+          </select></label>
+        <label>Section<select name="category" id="advCat"><option value="">All sections</option></select></label>
+        <label>Year<select name="year" id="advYear"><option value="">All years</option></select></label>
+        <label>Folder name contains<input name="folder" placeholder="e.g. Mannanur"></label>
+        <p class="hint full">Tip: file numbers like <b>25445/2026/PT2</b> are matched exactly, inside Word, Excel, PowerPoint, PDF and text files.
+          Scanned PDFs (pictures of paper) have no text, so their contents can't be searched.</p>
+        <div class="full adv-actions">
+          <button type="button" class="btn ghost" id="advClear">Clear</button>
+          <button type="submit" class="btn primary">Search</button>
+        </div>
       </form>
       <div class="user">
         <span id="userName"></span>
