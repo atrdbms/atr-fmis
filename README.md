@@ -6,7 +6,8 @@ local folders you choose, builds a search index, and lets signed-in staff:
 - **Search** by file name, folder name, and the text inside Word, PowerPoint, PDF and text files
 - Open the separate sections: **Photos** (thumbnail grid), **Plans**, **PPTs**, **Brief Notes**
 - **Browse** the server folders exactly as they are on disk
-- **Preview** photos, PDFs, slide text and documents in the browser, and **download** any file
+- **Preview** photos, PDFs, Word, Excel and PowerPoint files in the browser, and **download** any file
+  (install the free **LibreOffice** on the server for exact-layout Word/PowerPoint previews; optional)
 - Filter by year, sort by date, name or size
 - Admins can **re-scan** the folders and see an **activity log** (sign-ins, views, downloads, with IP address)
 
