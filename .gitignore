@@ -1,0 +1,12 @@
+# Local settings, secrets and runtime data (never commit)
+config.ini
+data/
+secrets.ini
+*.db
+*.db-wal
+*.db-shm
+venv/
+__pycache__/
+*.pyc
+caddy.exe
+nssm.exe

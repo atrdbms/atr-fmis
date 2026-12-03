@@ -1,0 +1,243 @@
+/* Amrabad Tiger Reserve - File Management System (front end) */
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const ICON = { photos: "📷", plans: "🗺️", ppts: "📊", notes: "📝", other: "📁" };
+  const COLOR = k => `var(--${["photos", "plans", "ppts", "notes"].includes(k) ? k : "other"})`;
+  const state = { me: null, summary: null, view: "list" };
+
+  // ---------- helpers ----------
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      credentials: "same-origin",
+      headers: { "X-Requested-With": "fetch", "Content-Type": "application/json" },
+      ...opts,
+    });
+    if (res.status === 401 && !path.endsWith("/login")) { showLogin(); throw new Error("login"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
+    return data;
+  }
+  const size = b => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(0) + " KB" : b < 1073741824 ? (b / 1048576).toFixed(1) + " MB" : (b / 1073741824).toFixed(2) + " GB";
+  const date = t => new Date(t * 1000).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  const catLabel = k => (state.summary?.categories.find(c => c.key === k) || {}).label || k;
+  const parseHash = () => {
+    const [p, qs] = location.hash.slice(1).split("?");
+    return { parts: (p || "/").split("/").filter(Boolean).map(decodeURIComponent), qs: new URLSearchParams(qs || "") };
+  };
+
+  // ---------- auth ----------
+  function showLogin() {
+    $("#app").classList.add("hidden");
+    $("#login").classList.remove("hidden");
+    $("#loginForm [name=username]").focus();
+  }
+  $("#loginForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    $("#loginError").textContent = "";
+    try {
+      await api("/api/login", { method: "POST", body: JSON.stringify({ username: f.get("username"), password: f.get("password") }) });
+      e.target.reset();
+      start();
+    } catch (err) { $("#loginError").textContent = err.message; }
+  });
+  $("#logoutBtn").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); location.hash = ""; showLogin(); };
+
+  async function start() {
+    try { state.me = await api("/api/me"); } catch { return; }
+    $("#login").classList.add("hidden");
+    $("#app").classList.remove("hidden");
+    $("#userName").textContent = state.me.user + (state.me.role === "admin" ? " (admin)" : "");
+    await loadSummary();
+    route();
+  }
+
+  async function loadSummary() {
+    state.summary = await api("/api/summary");
+    renderNav();
+  }
+
+  // ---------- nav ----------
+  function renderNav() {
+    const s = state.summary, cur = location.hash || "#/";
+    const link = (href, label, extra = "") => `<a href="${href}" class="${cur === href || (href !== "#/" && cur.startsWith(href)) ? "active" : ""}">${label}${extra}</a>`;
+    let h = link("#/", "🏠 &nbsp;Dashboard");
+    h += `<div class="sec">Sections</div>`;
+    for (const c of s.categories) {
+      if (c.key === "other" && !c.count) continue;
+      h += link(`#/cat/${c.key}`, `<span class="dot" style="background:${COLOR(c.key)}"></span>${esc(c.label)}`, `<span class="n">${c.count}</span>`);
+    }
+    h += `<div class="sec">Server folders</div>`;
+    for (const r of s.roots) h += link(`#/browse/${r.index}/`, `📂 &nbsp;${esc(r.name)}`);
+    if (state.me.role === "admin") { h += `<div class="sec">Admin</div>` + link("#/admin", "⚙️ &nbsp;Index & activity"); }
+    $("#nav").innerHTML = h;
+    const sc = s.scan;
+    $("#scanInfo").innerHTML = sc.running ? "Indexing files…" :
+      (sc.error ? `<span class="warn">⚠ ${esc(sc.error)}</span><br>` : "") +
+      (sc.last ? `Index updated ${new Date(sc.last * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}` : "Index not built yet");
+  }
+
+  // ---------- routing ----------
+  window.addEventListener("hashchange", route);
+  function route() {
+    if (!state.me) return;
+    $("#sidebar").classList.remove("open");
+    renderNav();
+    const { parts, qs } = parseHash();
+    $("#q").value = parts[0] === "search" ? qs.get("q") || "" : "";
+    if (parts[0] === "cat") return renderList({ category: parts[1], qs });
+    if (parts[0] === "search") return renderList({ q: qs.get("q") || "", category: qs.get("category") || "", qs });
+    if (parts[0] === "browse") return renderBrowse(+parts[1] || 0, parts.slice(2).join("/"));
+    if (parts[0] === "admin") return renderAdmin();
+    renderHome();
+  }
+  $("#searchForm").addEventListener("submit", e => {
+    e.preventDefault();
+    const q = $("#q").value.trim();
+    const { parts } = parseHash();
+    const cat = parts[0] === "cat" ? parts[1] : "";
+    location.hash = q ? `#/search?q=${encodeURIComponent(q)}${cat ? "&category=" + cat : ""}` : "#/";
+  });
+  $("#menuBtn").onclick = () => $("#sidebar").classList.toggle("open");
+
+  // ---------- views ----------
+  function renderHome() {
+    const s = state.summary;
+    const total = s.categories.reduce((a, c) => a + c.count, 0);
+    let h = `<div class="hero"><h2>Welcome, ${esc(state.me.user)}</h2>
+      <p>${total.toLocaleString("en-IN")} files indexed from the Amrabad Tiger Reserve file server. Search above or open a section below.</p></div>
+      <div class="cats">`;
+    for (const c of s.categories) {
+      if (c.key === "other" && !c.count) continue;
+      h += `<div class="cat" style="--c:${COLOR(c.key)}" data-href="#/cat/${c.key}">
+        <div class="ic">${ICON[c.key] || "📁"}</div><h3>${esc(c.label)}</h3>
+        <div class="num">${c.count.toLocaleString("en-IN")}</div><small>${size(c.size)}</small></div>`;
+    }
+    h += `</div><h3 class="section">Recently added or changed</h3>` + listHTML(s.recent);
+    $("#content").innerHTML = h;
+    $("#content").querySelectorAll("[data-href]").forEach(el => el.onclick = () => location.hash = el.dataset.href);
+    bindRows();
+  }
+
+  async function renderList({ category = "", q = "", qs }) {
+    const year = qs.get("year") || "", sort = qs.get("sort") || "", page = +qs.get("page") || 1, ext = qs.get("ext") || "";
+    const isPhotos = category === "photos";
+    const view = isPhotos ? (qs.get("view") || "grid") : "list";
+    const p = new URLSearchParams({ page, per: isPhotos ? 48 : 50 });
+    if (q) p.set("q", q); if (category) p.set("category", category); if (year) p.set("year", year);
+    if (sort) p.set("sort", sort); if (ext) p.set("ext", ext);
+    $("#content").innerHTML = `<p class="cell">Loading…</p>`;
+    const data = await api("/api/files?" + p);
+    const title = q ? `Results for “${esc(q)}”` : esc(catLabel(category));
+    const sub = `${data.total.toLocaleString("en-IN")} file${data.total === 1 ? "" : "s"}${q && category ? " in " + esc(catLabel(category)) : ""}`;
+    const years = state.summary.years.map(y => `<option ${String(y) === year ? "selected" : ""}>${y}</option>`).join("");
+    const sorts = [["", q ? "Best match" : "Newest first"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["name", "Name A–Z"], ["size", "Largest"]]
+      .filter((s, i, a) => i === 0 || s[1] !== a[0][1]).map(([v, l]) => `<option value="${v}" ${v === sort ? "selected" : ""}>${l}</option>`).join("");
+    const cats = q ? `<select data-k="category"><option value="">All sections</option>${state.summary.categories.map(c => `<option value="${c.key}" ${c.key === category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>` : "";
+    let h = `<div class="page-h"><div><h2>${title}</h2><p>${sub}</p></div>
+      <div class="filters">${cats}
+        <select data-k="year"><option value="">All years</option>${years}</select>
+        <select data-k="sort">${sorts}</select>
+        ${isPhotos ? `<div class="seg"><button data-view="grid" class="${view === "grid" ? "on" : ""}">▦ Grid</button><button data-view="list" class="${view === "list" ? "on" : ""}">☰ List</button></div>` : ""}
+      </div></div>`;
+    if (!data.items.length) h += `<div class="empty"><b>No files found</b>Try a different word, year or section.</div>`;
+    else h += view === "grid" ? gridHTML(data.items) : listHTML(data.items, !!q);
+    const pages = Math.ceil(data.total / data.per);
+    if (pages > 1) h += `<div class="pager"><button class="btn" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>← Previous</button>
+      Page ${page} of ${pages}<button class="btn" data-page="${page + 1}" ${page >= pages ? "disabled" : ""}>Next →</button></div>`;
+    $("#content").innerHTML = h;
+    const setQ = (k, v) => { const { parts, qs } = parseHash(); v ? qs.set(k, v) : qs.delete(k); if (k !== "page") qs.delete("page");
+      location.hash = "#/" + parts.map(encodeURIComponent).join("/") + "?" + qs; };
+    $("#content").querySelectorAll("select[data-k]").forEach(s => s.onchange = () => setQ(s.dataset.k, s.value));
+    $("#content").querySelectorAll("[data-view]").forEach(b => b.onclick = () => setQ("view", b.dataset.view));
+    $("#content").querySelectorAll("[data-page]").forEach(b => b.onclick = () => { setQ("page", b.dataset.page); scrollTo(0, 0); });
+    bindRows();
+  }
+
+  async function renderBrowse(root, path) {
+    const d = await api(`/api/browse?root=${root}&path=${encodeURIComponent(path)}`);
+    const rname = state.summary.roots[root]?.name || "Files";
+    const segs = path ? path.split("/") : [];
+    let crumbs = `<a href="#/browse/${root}/">📂 ${esc(rname)}</a>`;
+    segs.forEach((s, i) => crumbs += `<span>›</span><a href="#/browse/${root}/${segs.slice(0, i + 1).map(encodeURIComponent).join("/")}">${esc(s)}</a>`);
+    let h = `<div class="page-h"><div><h2>${esc(segs.at(-1) || rname)}</h2><p>${d.folders.length} folders · ${d.files.length} files</p></div></div>
+      <div class="crumbs">${crumbs}</div>`;
+    if (!d.folders.length && !d.files.length) h += `<div class="empty"><b>This folder is empty</b></div>`;
+    else {
+      h += `<div class="list"><div class="row head"><div></div><div>Name</div><div class="hide-sm">Section</div><div class="hide-sm">Modified</div><div>Size</div></div>`;
+      for (const f of d.folders) h += `<div class="row folder-row" data-href="#/browse/${root}/${[...segs, f.name].map(encodeURIComponent).join("/")}">
+        <div class="ftype">📁</div><div class="fname"><strong>${esc(f.name)}</strong><span>${f.count} files</span></div><div class="hide-sm"></div><div class="hide-sm"></div><div></div></div>`;
+      h += rowsHTML(d.files) + `</div>`;
+    }
+    $("#content").innerHTML = h;
+    $("#content").querySelectorAll("[data-href]").forEach(el => el.onclick = () => location.hash = el.dataset.href);
+    bindRows();
+  }
+
+  async function renderAdmin() {
+    if (state.me.role !== "admin") { location.hash = "#/"; return; }
+    const a = await api("/api/audit");
+    const sc = state.summary.scan;
+    let h = `<div class="page-h"><div><h2>Index & activity</h2><p>Admin tools</p></div></div>
+      <div class="card"><h3 class="section">Search index</h3>
+        <p class="cell">${sc.running ? "Indexing in progress…" : `Last updated: ${sc.last ? new Date(sc.last * 1000).toLocaleString("en-IN") : "never"} · ${sc.files} files`}
+        ${sc.error ? `<br><b style="color:#b42318">${esc(sc.error)}</b>` : ""}</p>
+        <button class="btn primary" id="rescanBtn">Re-scan folders now</button></div>
+      <div class="card"><h3 class="section">Recent activity (last 300)</h3>
+      <table class="audit"><tr><th>When</th><th>User</th><th>IP</th><th>Action</th><th>File / detail</th></tr>
+      ${a.items.map(r => `<tr><td>${new Date(r.ts * 1000).toLocaleString("en-IN")}</td><td>${esc(r.user)}</td><td>${esc(r.ip)}</td><td>${esc(r.action)}</td><td>${esc(r.detail)}</td></tr>`).join("")}
+      </table></div>`;
+    $("#content").innerHTML = h;
+    $("#rescanBtn").onclick = async () => {
+      await api("/api/rescan", { method: "POST" });
+      $("#rescanBtn").textContent = "Indexing…"; $("#rescanBtn").disabled = true;
+      const poll = setInterval(async () => {
+        const s = await api("/api/scan-status");
+        if (!s.running) { clearInterval(poll); await loadSummary(); renderAdmin(); }
+      }, 1500);
+    };
+  }
+
+  // ---------- list / grid builders ----------
+  function rowsHTML(items, showSnip) {
+    return items.map(f => {
+      const snip = showSnip && f.snippet ? `<div class="snip">${esc(f.snippet).replace(/\[\[/g, "<mark>").replace(/\]\]/g, "</mark>")}</div>` : "";
+      return `<div class="row" data-id="${f.id}" style="--c:${COLOR(f.category)}">
+        <div class="ftype">${esc(f.ext.slice(0, 4) || "?")}</div>
+        <div class="fname"><strong>${esc(f.name)}</strong><span>📂 ${esc(f.folder || "/")}</span>${snip}</div>
+        <div class="hide-sm"><span class="tag">${esc(catLabel(f.category))}</span></div>
+        <div class="cell hide-sm">${date(f.mtime)}</div><div class="cell">${size(f.size)}</div></div>`;
+    }).join("");
+  }
+  const listHTML = (items, snip) => items.length ? `<div class="list"><div class="row head"><div></div><div>Name</div><div class="hide-sm">Section</div><div class="hide-sm">Modified</div><div>Size</div></div>${rowsHTML(items, snip)}</div>` : `<div class="empty"><b>No files yet</b></div>`;
+  const gridHTML = items => `<div class="grid">${items.map(f => `<div class="tile" data-id="${f.id}">
+      <div class="img" style="background-image:url('/api/file/${f.id}/thumb')"><span>${esc(f.ext)}</span></div>
+      <div class="cap"><strong>${esc(f.name)}</strong><span>${esc(f.folder)} · ${date(f.mtime)}</span></div></div>`).join("")}</div>`;
+  const bindRows = () => $("#content").querySelectorAll("[data-id]").forEach(el => el.onclick = () => openPreview(+el.dataset.id));
+
+  // ---------- preview ----------
+  async function openPreview(id) {
+    const f = await api(`/api/file/${id}`);
+    $("#pvName").textContent = f.name;
+    $("#pvMeta").textContent = `${f.root_name} / ${f.path} · ${size(f.size)} · ${date(f.mtime)}`;
+    $("#pvDownload").href = `/api/file/${id}/raw?download=1`;
+    const body = $("#pvBody"), raw = `/api/file/${id}/raw`, ext = f.ext;
+    body.innerHTML = `<p class="noprev">Loading preview…</p>`;
+    $("#preview").classList.remove("hidden");
+    if (["jpg", "jpeg", "png", "gif", "webp", "bmp"].includes(ext)) body.innerHTML = `<img src="${raw}" alt="${esc(f.name)}">`;
+    else if (["tif", "tiff", "heic"].includes(ext)) body.innerHTML = `<img src="/api/file/${id}/thumb" alt="${esc(f.name)}">`;
+    else if (ext === "pdf") body.innerHTML = `<iframe src="${raw}" title="${esc(f.name)}"></iframe>`;
+    else if (["txt", "md", "csv", "docx", "odt", "pptx", "odp"].includes(ext)) {
+      const t = await api(`/api/file/${id}/text`);
+      if (t.kind === "slides") body.innerHTML = `<div class="slides">${t.slides.map((s, i) => `<div class="slide"><b>Slide ${i + 1}</b>${esc(s)}</div>`).join("") || `<p class="noprev">No text in this presentation.</p>`}</div>`;
+      else body.innerHTML = t.text.trim() ? `<pre>${esc(t.text.trim())}</pre>` : `<p class="noprev">No text preview available.</p>`;
+    } else body.innerHTML = `<div class="noprev"><div style="font-size:48px">${ICON[f.category] || "📁"}</div><p>No preview for .${esc(ext)} files.<br>Use Download to open it.</p></div>`;
+  }
+  const closePreview = () => { $("#preview").classList.add("hidden"); $("#pvBody").innerHTML = ""; };
+  $("#pvClose").onclick = closePreview;
+  $("#preview").addEventListener("click", e => { if (e.target.id === "preview") closePreview(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closePreview(); if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); $("#q").focus(); } });
+
+  start().catch(() => showLogin());
+})();

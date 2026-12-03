@@ -1,0 +1,26 @@
+# HTTPS front door for access from outside the office.
+#
+# OPTION A (recommended): a free name that points to your public IP,
+# e.g. amrabad-atr.duckdns.org. Caddy then gets a trusted HTTPS
+# certificate (no browser warnings) and renews it by itself.
+# Replace the name below with yours.
+
+amrabad-atr.duckdns.org {
+    encode gzip
+    reverse_proxy 127.0.0.1:8080
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        -Server
+    }
+}
+
+# OPTION B: public IP only, no name. Delete the block above, remove the
+# "#" from the lines below and put your public IP in place of 203.0.113.10.
+# The connection is still encrypted, but browsers show a "not secure /
+# certificate" warning the first time on each device.
+#
+# https://203.0.113.10 {
+#     tls internal
+#     encode gzip
+#     reverse_proxy 127.0.0.1:8080
+# }

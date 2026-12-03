@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amrabad Tiger Reserve · File Management System</title>
+<link rel="icon" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+
+<!-- Login -->
+<section id="login" class="login hidden">
+  <div class="login-card">
+    <img src="/static/logo.svg" alt="" class="login-logo">
+    <h1>Amrabad Tiger Reserve</h1>
+    <p class="sub">File Management System</p>
+    <form id="loginForm" autocomplete="on">
+      <label>Username<input name="username" autocomplete="username" required autofocus></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <p id="loginError" class="error" role="alert"></p>
+      <button type="submit" class="btn primary wide">Sign in</button>
+    </form>
+    <p class="foot">Telangana Forest Department · Authorised staff only</p>
+  </div>
+</section>
+
+<!-- App -->
+<div id="app" class="app hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <img src="/static/logo.svg" alt="">
+      <div><strong>Amrabad Tiger Reserve</strong><span>File Management System</span></div>
+    </div>
+    <nav id="nav"></nav>
+    <div class="side-foot">
+      <div id="scanInfo" class="scan-info"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu" id="menuBtn" aria-label="Menu">☰</button>
+      <form id="searchForm" class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/></svg>
+        <input id="q" type="search" placeholder="Search files, folders and text inside documents…" autocomplete="off">
+      </form>
+      <div class="user">
+        <span id="userName"></span>
+        <button class="btn ghost" id="logoutBtn">Sign out</button>
+      </div>
+    </header>
+
+    <div class="content" id="content"></div>
+  </main>
+</div>
+
+<!-- Preview -->
+<div id="preview" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <header>
+      <div class="pv-title"><strong id="pvName"></strong><span id="pvMeta"></span></div>
+      <div class="pv-actions">
+        <a class="btn primary" id="pvDownload">Download</a>
+        <button class="icon-btn" id="pvClose" aria-label="Close">✕</button>
+      </div>
+    </header>
+    <div class="pv-body" id="pvBody"></div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
