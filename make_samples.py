@@ -138,6 +138,16 @@ def main():
         "SAMPLE - Meeting notes, Field Director, January 2026\n"
         "1. Review of anti-poaching camps.\n2. Tiger census preparations.\n3. Budget for fire season.\n",
         encoding="utf-8")
+    import openpyxl
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Mannanur"
+    ws.append(["SAMPLE - Waterhole register", "", "", ""])
+    ws.append(["Waterhole", "Type", "Status", "Checked on"])
+    for i in range(1, 19):
+        ws.append([f"WH-{i:02d}", "Solar pump" if i % 3 else "Saucer pit", "Working" if i not in (7, 12) else "Needs repair",
+                   f"2025-04-{i:02d}"])
+    ws2 = wb.create_sheet("Domalapenta"); ws2.append(["Waterhole", "Status"]); ws2.append(["WH-D1", "Working"])
+    (N / "2025").mkdir(parents=True, exist_ok=True)
+    wb.save(N / "2025" / "Waterhole-Register-2025.xlsx")
     print("Sample files written to", OUT)
 
 

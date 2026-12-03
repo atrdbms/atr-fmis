@@ -24,6 +24,7 @@ from flask import (Flask, Response, abort, g, jsonify, request, send_file,
 
 import users as userstore
 from sources import FTPSource, make_source
+import previews
 
 BASE = Path(__file__).resolve().parent
 
@@ -76,6 +77,7 @@ def load_config(path=None):
         "index_contents": cp.getboolean("storage", "index_contents", fallback=True),
         "max_content_mb": cp.getint("storage", "max_content_mb", fallback=50),
         "categories": cats,
+        "libreoffice": cp.get("preview", "libreoffice", fallback="").strip(),
     }
 
 
@@ -84,7 +86,9 @@ DATA = Path(CFG["data_dir"])
 (DATA / "thumbs").mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA / "index.db"
 SOURCES = [make_source(r, str(DATA)) for r in CFG["roots"]]
-TEXT_EXTS = {"txt", "md", "csv", "docx", "pptx", "odt", "odp", "pdf"}
+TEXT_EXTS = {"txt", "md", "csv", "docx", "pptx", "odt", "odp", "pdf", "xlsx", "xlsm", "xls", "doc"}
+SOFFICE = previews.find_soffice(CFG["libreoffice"])
+(DATA / "previews").mkdir(exist_ok=True)
 
 # --------------------------------------------------------------------------
 # Database
@@ -182,6 +186,8 @@ def extract_text(path, ext):
             return _zip_xml_text(path, "ppt/slides/slide")
         if ext in ("odt", "odp"):
             return _zip_xml_text(path, "content")
+        if ext in ("xlsx", "xlsm", "xls", "doc"):
+            return previews.index_text(path, ext)
         if ext == "pdf":
             try:
                 from pypdf import PdfReader
@@ -590,6 +596,49 @@ def file_text(fid):
     return jsonify(kind="text", text=text[:200_000])
 
 
+LO_PDF = {"doc", "docx", "docm", "dot", "dotx", "rtf", "odt", "ppt", "pps", "pptx", "ppsx", "odp"}
+_lo_lock = threading.Lock()
+
+
+@app.get("/api/file/<int:fid>/preview")
+@login_required()
+def file_preview(fid):
+    """Word / Excel / PowerPoint preview: a PDF (if LibreOffice is installed) or an HTML page."""
+    r, src = file_row(fid)
+    ext = r["ext"]
+    if SOFFICE and ext in LO_PDF:
+        out = DATA / "previews" / f"{fid}-{int(r['mtime'])}-{r['size']}.pdf"
+        if not out.exists():
+            with _lo_lock:  # one conversion at a time keeps the server responsive
+                if not out.exists():
+                    for old in (DATA / "previews").glob(f"{fid}-*.pdf"):
+                        old.unlink(missing_ok=True)
+                    with src.local_copy(r["relpath"]) as full:
+                        previews.to_pdf(SOFFICE, full, str(out))
+        if out.exists():
+            audit("view", r["relpath"])
+            return jsonify(kind="pdf", url=f"/api/file/{fid}/preview.pdf")
+    try:
+        with src.local_copy(r["relpath"]) as full:
+            page = previews.html_preview(full, ext) if full else None
+    except Exception as e:
+        return jsonify(kind="none", error=f"Could not read this file ({type(e).__name__}).")
+    if page is None:
+        return jsonify(kind="none")
+    audit("view", r["relpath"])
+    return jsonify(kind="html", html=page)
+
+
+@app.get("/api/file/<int:fid>/preview.pdf")
+@login_required()
+def file_preview_pdf(fid):
+    r, src = file_row(fid)
+    out = DATA / "previews" / f"{fid}-{int(r['mtime'])}-{r['size']}.pdf"
+    if not out.exists():
+        abort(404)
+    return send_file(out, mimetype="application/pdf", download_name=r["name"].rsplit(".", 1)[0] + ".pdf")
+
+
 @app.post("/api/rescan")
 @login_required(admin=True)
 def rescan():
@@ -626,6 +675,7 @@ def main():
         print("No users yet. Create one first:  python manage.py adduser admin --admin")
         sys.exit(1)
     threading.Thread(target=scanner_loop, daemon=True).start()
+    print("Word/PowerPoint previews:", "LibreOffice at " + SOFFICE if SOFFICE else "built-in (install LibreOffice for exact layout)")
     print(f"Amrabad Tiger Reserve FMS running on http://{CFG['host']}:{CFG['port']}")
     for src in SOURCES:
         print("  indexing:", getattr(src, "url", None) or src.path)

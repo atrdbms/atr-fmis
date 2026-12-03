@@ -228,11 +228,27 @@
     if (["jpg", "jpeg", "png", "gif", "webp", "bmp"].includes(ext)) body.innerHTML = `<img src="${raw}" alt="${esc(f.name)}">`;
     else if (["tif", "tiff", "heic"].includes(ext)) body.innerHTML = `<img src="/api/file/${id}/thumb" alt="${esc(f.name)}">`;
     else if (ext === "pdf") body.innerHTML = `<iframe src="${raw}" title="${esc(f.name)}"></iframe>`;
+    else if (["doc", "docx", "docm", "dot", "dotx", "rtf", "xls", "xlsx", "xlsm", "ppt", "pps", "pptx", "ppsx", "odt", "odp"].includes(ext)
+             && await officePreview(id, body, f)) { /* shown */ }
     else if (["txt", "md", "csv", "docx", "odt", "pptx", "odp"].includes(ext)) {
       const t = await api(`/api/file/${id}/text`);
       if (t.kind === "slides") body.innerHTML = `<div class="slides">${t.slides.map((s, i) => `<div class="slide"><b>Slide ${i + 1}</b>${esc(s)}</div>`).join("") || `<p class="noprev">No text in this presentation.</p>`}</div>`;
       else body.innerHTML = t.text.trim() ? `<pre>${esc(t.text.trim())}</pre>` : `<p class="noprev">No text preview available.</p>`;
     } else body.innerHTML = `<div class="noprev"><div style="font-size:48px">${ICON[f.category] || "📁"}</div><p>No preview for .${esc(ext)} files.<br>Use Download to open it.</p></div>`;
+  }
+  async function officePreview(id, body, f) {
+    body.innerHTML = `<p class="noprev">Preparing preview…</p>`;
+    let p;
+    try { p = await api(`/api/file/${id}/preview`); } catch { return false; }
+    if (p.kind === "pdf") { body.innerHTML = `<iframe src="${p.url}" title="${esc(f.name)}"></iframe>`; return true; }
+    if (p.kind === "html") {
+      const fr = document.createElement("iframe");
+      fr.setAttribute("sandbox", "");            // no scripts from documents
+      fr.title = f.name; fr.srcdoc = p.html;
+      body.innerHTML = ""; body.appendChild(fr); return true;
+    }
+    if (p.error) { body.innerHTML = `<div class="noprev"><p>${esc(p.error)}<br>Use Download to open it.</p></div>`; return true; }
+    return false;
   }
   const closePreview = () => { $("#preview").classList.add("hidden"); $("#pvBody").innerHTML = ""; };
   $("#pvClose").onclick = closePreview;
