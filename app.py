@@ -529,9 +529,12 @@ def files():
         params.extend([like, like])
     wsql = ("WHERE " + " AND ".join(where)) if where else ""
     order = {
-        "newest": "mtime DESC", "oldest": "mtime ASC", "name": "name COLLATE NOCASE ASC",
-        "size": "size DESC", "relevance": "bm25(fts, 10.0, 3.0, 1.0)" if q else "mtime DESC",
-    }.get(sort, "mtime DESC")
+        "newest": "files.mtime DESC", "oldest": "files.mtime ASC",
+        "name": "files.name COLLATE NOCASE ASC", "name_desc": "files.name COLLATE NOCASE DESC",
+        "size": "files.size DESC", "size_asc": "files.size ASC",
+        "section": "files.category ASC, files.name COLLATE NOCASE ASC",
+        "section_desc": "files.category DESC, files.name COLLATE NOCASE ASC", "relevance": "bm25(fts, 10.0, 3.0, 1.0)" if q else "files.mtime DESC",
+    }.get(sort, "files.mtime DESC")
     try:
         total = db.execute(f"SELECT COUNT(*) FROM files {join} {wsql}", params).fetchone()[0]
     except sqlite3.OperationalError:

@@ -179,3 +179,11 @@ table.audit th{color:var(--muted);font-weight:600}
 .chip{font-size:12.5px;background:#eef5f0;color:var(--forest-3);border-radius:20px;padding:3px 10px;font-weight:600}
 .warnbox{background:#fff4e3;color:#7a4a0c;border-radius:8px;padding:10px 12px;font-size:13.5px}
 @media (max-width:900px){.adv{left:8px;width:calc(100% - 16px);grid-template-columns:1fr;top:58px}.adv-btn{font-size:13px}}
+
+/* ---------- sortable column headers ---------- */
+.row.head .sortable{cursor:pointer;user-select:none;display:flex;align-items:center;gap:4px;border-radius:6px}
+.row.head .sortable:hover{color:var(--forest-3)}
+.row.head .sortable:focus-visible{outline:2px solid var(--tiger)}
+.row.head .sortable.on{color:var(--forest)}
+.row.head .arr{font-size:10px;opacity:.45}
+.row.head .on .arr{opacity:1;color:var(--tiger-2)}

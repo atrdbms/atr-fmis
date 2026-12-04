@@ -150,9 +150,10 @@
         <div class="ic">${ICON[c.key] || "📁"}</div><h3>${esc(c.label)}</h3>
         <div class="num">${c.count.toLocaleString("en-IN")}</div><small>${size(c.size)}</small></div>`;
     }
-    h += `</div><h3 class="section">Recently added or changed</h3>` + listHTML(s.recent);
+    h += `</div><h3 class="section">Recently added or changed</h3>` + listHTML(sortLocal(s.recent, state.homeSort), false, state.homeSort);
     $("#content").innerHTML = h;
     $("#content").querySelectorAll("[data-href]").forEach(el => el.onclick = () => location.hash = el.dataset.href);
+    bindSort(state.homeSort, v => { state.homeSort = v; renderHome(); });
     bindRows();
   }
 
@@ -173,7 +174,8 @@
       .concat(qs.get("folder") ? [`Folder: ${qs.get("folder")}`] : []);
     const sub = `${data.total.toLocaleString("en-IN")} file${data.total === 1 ? "" : "s"}${q && category ? " in " + esc(catLabel(category)) : ""}`;
     const years = state.summary.years.map(y => `<option ${String(y) === year ? "selected" : ""}>${y}</option>`).join("");
-    const sorts = [["", q ? "Best match" : "Newest first"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["name", "Name A–Z"], ["size", "Largest"]]
+    const sorts = [["", q ? "Best match" : "Newest first"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["name", "Name A–Z"], ["name_desc", "Name Z–A"],
+      ["section", "Section A–Z"], ["section_desc", "Section Z–A"], ["size", "Largest first"], ["size_asc", "Smallest first"]]
       .filter((s, i, a) => i === 0 || s[1] !== a[0][1]).map(([v, l]) => `<option value="${v}" ${v === sort ? "selected" : ""}>${l}</option>`).join("");
     const cats = search ? `<select data-k="category"><option value="">All sections</option>${state.summary.categories.map(c => `<option value="${c.key}" ${c.key === category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>` : "";
     let h = `<div class="page-h"><div><h2>${title}</h2><p>${sub}</p></div>
@@ -187,7 +189,7 @@
     if (data.error) h += `<div class="warnbox">${esc(data.error)}</div>`;
     else if (!data.items.length) h += `<div class="empty"><b>No files found</b>Try fewer words, “Any of these words”, or a different section or year.
       <br><small>Scanned PDFs have no text inside, so only their file names can be searched.</small></div>`;
-    else h += view === "grid" ? gridHTML(data.items) : listHTML(data.items, !!q);
+    else h += view === "grid" ? gridHTML(data.items) : listHTML(data.items, !!q, sort);
     const pages = Math.ceil(data.total / data.per);
     if (pages > 1) h += `<div class="pager"><button class="btn" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>← Previous</button>
       Page ${page} of ${pages}<button class="btn" data-page="${page + 1}" ${page >= pages ? "disabled" : ""}>Next →</button></div>`;
@@ -198,11 +200,15 @@
     $("#content").querySelectorAll("select[data-k]").forEach(s => s.onchange = () => setQ(s.dataset.k, s.value));
     $("#content").querySelectorAll("[data-view]").forEach(b => b.onclick = () => setQ("view", b.dataset.view));
     $("#content").querySelectorAll("[data-page]").forEach(b => b.onclick = () => { setQ("page", b.dataset.page); scrollTo(0, 0); });
+    bindSort(sort, v => setQ("sort", v));
     bindRows();
   }
 
-  async function renderBrowse(root, path) {
-    const d = await api(`/api/browse?root=${root}&path=${encodeURIComponent(path)}`);
+  async function renderBrowse(root, path, cached) {
+    const d = cached || await api(`/api/browse?root=${root}&path=${encodeURIComponent(path)}`);
+    const sort = state.browseSort || "name";
+    const [scol, sdir] = colOf(sort);
+    const folders = [...d.folders].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) * (scol === "name" && sdir === "desc" ? -1 : 1));
     const rname = state.summary.roots[root]?.name || "Files";
     const segs = path ? path.split("/") : [];
     let crumbs = `<a href="#/browse/${root}/">📂 ${esc(rname)}</a>`;
@@ -211,13 +217,14 @@
       <div class="crumbs">${crumbs}</div>`;
     if (!d.folders.length && !d.files.length) h += `<div class="empty"><b>This folder is empty</b></div>`;
     else {
-      h += `<div class="list"><div class="row head"><div></div><div>Name</div><div class="hide-sm">Section</div><div class="hide-sm">Modified</div><div>Size</div></div>`;
-      for (const f of d.folders) h += `<div class="row folder-row" data-href="#/browse/${root}/${[...segs, f.name].map(encodeURIComponent).join("/")}">
+      h += `<div class="list">${headHTML(sort)}`;
+      for (const f of folders) h += `<div class="row folder-row" data-href="#/browse/${root}/${[...segs, f.name].map(encodeURIComponent).join("/")}">
         <div class="ftype">📁</div><div class="fname"><strong>${esc(f.name)}</strong><span>${f.count} files</span></div><div class="hide-sm"></div><div class="hide-sm"></div><div></div></div>`;
-      h += rowsHTML(d.files) + `</div>`;
+      h += rowsHTML(sortLocal(d.files, sort)) + `</div>`;
     }
     $("#content").innerHTML = h;
     $("#content").querySelectorAll("[data-href]").forEach(el => el.onclick = () => location.hash = el.dataset.href);
+    bindSort(sort, v => { state.browseSort = v; renderBrowse(root, path, d); });
     bindRows();
   }
 
@@ -262,7 +269,33 @@
         <div class="cell hide-sm">${date(f.mtime)}</div><div class="cell">${size(f.size)}</div></div>`;
     }).join("");
   }
-  const listHTML = (items, snip) => items.length ? `<div class="list"><div class="row head"><div></div><div>Name</div><div class="hide-sm">Section</div><div class="hide-sm">Modified</div><div>Size</div></div>${rowsHTML(items, snip)}</div>` : `<div class="empty"><b>No files yet</b></div>`;
+  const listHTML = (items, snip, sort = "") => items.length ? `<div class="list">${headHTML(sort)}${rowsHTML(items, snip)}</div>` : `<div class="empty"><b>No files yet</b></div>`;
+
+  // ---------- column sorting (click a header: ascending, click again: descending) ----------
+  const SORT_COLS = { name: ["name", "name_desc"], section: ["section", "section_desc"],
+                      modified: ["oldest", "newest"], size: ["size_asc", "size"] };
+  const colOf = sort => { for (const [c, [a, d]] of Object.entries(SORT_COLS)) { if (sort === a) return [c, "asc"]; if (sort === d) return [c, "desc"]; } return [null, null]; };
+  const nextSort = (col, cur) => { const [c, dir] = colOf(cur); return c === col && dir === "asc" ? SORT_COLS[col][1] : SORT_COLS[col][0]; };
+  function headHTML(sort) {
+    const [ac, dir] = colOf(sort);
+    const th = (col, label, cls = "") => `<div class="${cls} sortable ${ac === col ? "on" : ""}" data-col="${col}" role="button" tabindex="0"
+      title="Sort by ${label.toLowerCase()}">${label}<span class="arr">${ac === col ? (dir === "asc" ? "▲" : "▼") : "↕"}</span></div>`;
+    return `<div class="row head"><div></div>${th("name", "Name")}${th("section", "Section", "hide-sm")}${th("modified", "Modified", "hide-sm")}${th("size", "Size")}</div>`;
+  }
+  function bindSort(cur, apply) {
+    $("#content").querySelectorAll(".sortable").forEach(el => {
+      const go = () => apply(nextSort(el.dataset.col, cur));
+      el.onclick = go; el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } };
+    });
+  }
+  function sortLocal(items, sort) {
+    const [col, dir] = colOf(sort);
+    if (!col) return items;
+    const key = { name: f => f.name.toLowerCase(), section: f => catLabel(f.category).toLowerCase() + "\u0000" + f.name.toLowerCase(),
+                  modified: f => f.mtime, size: f => f.size }[col];
+    const m = dir === "asc" ? 1 : -1;
+    return [...items].sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * m; });
+  }
   const gridHTML = items => `<div class="grid">${items.map(f => `<div class="tile" data-id="${f.id}">
       <div class="img" style="background-image:url('/api/file/${f.id}/thumb')"><span>${esc(f.ext)}</span></div>
       <div class="cap"><strong>${esc(f.name)}</strong><span>${esc(f.folder)} · ${date(f.mtime)}</span></div></div>`).join("")}</div>`;
